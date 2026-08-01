@@ -82,6 +82,9 @@ fn load_custom_css() {
         .input-container {
             padding: 6px;
         }
+        .row-container {
+            padding: 10px 14px;
+        }
         .inline-entry {
             min-height: 32px;
             padding: 2px 8px;
@@ -213,7 +216,9 @@ fn build_ui(app: &adw::Application) {
         let update_view_state = update_view_state.clone();
 
         move |item: TodoItem| {
-            let row = adw::ActionRow::new();
+            let row = gtk::ListBoxRow::new();
+            let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row_box.add_css_class("row-container");
 
             let check_btn = gtk::CheckButton::builder()
                 .active(item.completed)
@@ -260,12 +265,15 @@ fn build_ui(app: &adw::Application) {
                 .build();
 
             let actions_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            actions_box.set_valign(gtk::Align::Center);
             actions_box.append(&edit_btn);
             actions_box.append(&del_btn);
 
-            row.add_prefix(&check_btn);
-            row.add_prefix(&item_stack);
-            row.add_suffix(&actions_box);
+            row_box.append(&check_btn);
+            row_box.append(&item_stack);
+            row_box.append(&actions_box);
+
+            row.set_child(Some(&row_box));
 
             let item_id = item.id;
 
@@ -282,11 +290,13 @@ fn build_ui(app: &adw::Application) {
                     label_check.remove_css_class("completed-text");
                 }
 
-                let mut list = todos_toggle.borrow_mut();
-                if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
-                    t.completed = is_active;
+                {
+                    let mut list = todos_toggle.borrow_mut();
+                    if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
+                        t.completed = is_active;
+                    }
+                    save_todos(&list);
                 }
-                save_todos(&list);
                 update_state_toggle();
             });
 
@@ -302,11 +312,13 @@ fn build_ui(app: &adw::Application) {
                     let new_text = edit_entry.text().trim().to_string();
                     if !new_text.is_empty() {
                         label.set_text(&new_text);
-                        let mut list = todos.borrow_mut();
-                        if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
-                            t.title = new_text;
+                        {
+                            let mut list = todos.borrow_mut();
+                            if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
+                                t.title = new_text;
+                            }
+                            save_todos(&list);
                         }
-                        save_todos(&list);
                     } else {
                         // Revert if empty
                         edit_entry.set_text(&label.text());
@@ -357,9 +369,11 @@ fn build_ui(app: &adw::Application) {
 
             del_btn.connect_clicked(move |_| {
                 list_box_del.remove(&row_del);
-                let mut list = todos_del.borrow_mut();
-                list.retain(|i| i.id != item_id);
-                save_todos(&list);
+                {
+                    let mut list = todos_del.borrow_mut();
+                    list.retain(|i| i.id != item_id);
+                    save_todos(&list);
+                }
                 update_state_del();
             });
 
@@ -396,8 +410,11 @@ fn build_ui(app: &adw::Application) {
                 completed: false,
             };
 
-            todos.borrow_mut().push(item.clone());
-            save_todos(&todos.borrow());
+            {
+                let mut list = todos.borrow_mut();
+                list.push(item.clone());
+                save_todos(&list);
+            }
 
             render_item(item);
             entry.set_text("");
