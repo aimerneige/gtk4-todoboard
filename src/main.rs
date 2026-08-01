@@ -79,8 +79,8 @@ fn load_custom_css() {
             text-decoration: line-through;
             opacity: 0.55;
         }
-        .input-card {
-            padding: 4px;
+        .input-container {
+            padding: 6px;
         }
         ",
     );
@@ -102,8 +102,8 @@ fn build_ui(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("极简 Todo")
-        .default_width(480)
-        .default_height(640)
+        .default_width(500)
+        .default_height(660)
         .build();
 
     let header_bar = adw::HeaderBar::new();
@@ -122,9 +122,9 @@ fn build_ui(app: &adw::Application) {
     content_box.set_margin_start(16);
     content_box.set_margin_end(16);
 
-    // Input Group
+    // Full Width Input Box Card (GNOME HIG compliant)
     let entry = gtk::Entry::builder()
-        .placeholder_text("添加新的待办事项，按回车确认...")
+        .placeholder_text("添加新的待办事项，按 Enter 或点击右侧 + 确认...")
         .hexpand(true)
         .build();
 
@@ -135,17 +135,16 @@ fn build_ui(app: &adw::Application) {
         .build();
 
     let input_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    input_box.add_css_class("input-container");
     input_box.append(&entry);
     input_box.append(&add_button);
 
-    let input_row = adw::ActionRow::builder()
-        .title("新事项")
+    let input_card = gtk::Frame::builder()
+        .css_classes(["card"])
+        .child(&input_box)
         .build();
-    input_row.add_suffix(&input_box);
 
-    let input_group = adw::PreferencesGroup::new();
-    input_group.add(&input_row);
-    content_box.append(&input_group);
+    content_box.append(&input_card);
 
     // List Container
     let list_box = gtk::ListBox::builder()
@@ -208,6 +207,7 @@ fn build_ui(app: &adw::Application) {
         let list_box = list_box.clone();
         let todos = todos.clone();
         let update_view_state = update_view_state.clone();
+        let window_clone = window.clone();
 
         move |item: TodoItem| {
             let row = adw::ActionRow::builder()
@@ -223,29 +223,40 @@ fn build_ui(app: &adw::Application) {
                 .valign(gtk::Align::Center)
                 .build();
 
+            let edit_btn = gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .css_classes(["flat"])
+                .valign(gtk::Align::Center)
+                .tooltip_text("修改此条目")
+                .build();
+
             let del_btn = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
                 .css_classes(["flat", "destructive-action"])
                 .valign(gtk::Align::Center)
-                .tooltip_text("删除条目")
+                .tooltip_text("删除此条目")
                 .build();
 
+            let actions_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            actions_box.append(&edit_btn);
+            actions_box.append(&del_btn);
+
             row.add_prefix(&check_btn);
-            row.add_suffix(&del_btn);
+            row.add_suffix(&actions_box);
 
             let item_id = item.id;
 
             // Checkbutton toggled handler
-            let row_clone = row.clone();
+            let row_check = row.clone();
             let todos_toggle = todos.clone();
             let update_state_toggle = update_view_state.clone();
 
             check_btn.connect_toggled(move |btn: &gtk::CheckButton| {
                 let is_active = btn.is_active();
                 if is_active {
-                    row_clone.add_css_class("completed-row");
+                    row_check.add_css_class("completed-row");
                 } else {
-                    row_clone.remove_css_class("completed-row");
+                    row_check.remove_css_class("completed-row");
                 }
 
                 let mut list = todos_toggle.borrow_mut();
@@ -254,6 +265,98 @@ fn build_ui(app: &adw::Application) {
                 }
                 save_todos(&list);
                 update_state_toggle();
+            });
+
+            // Edit button handler
+            let row_edit = row.clone();
+            let todos_edit = todos.clone();
+            let parent_win = window_clone.clone();
+
+            edit_btn.connect_clicked(move |_| {
+                let current_title = row_edit.title().to_string();
+
+                let dialog = gtk::Window::builder()
+                    .title("修改待办事项")
+                    .transient_for(&parent_win)
+                    .modal(true)
+                    .default_width(400)
+                    .resizable(false)
+                    .build();
+
+                let dialog_header = adw::HeaderBar::new();
+                dialog_header.set_show_end_title_buttons(true);
+
+                let dialog_box = gtk::Box::new(gtk::Orientation::Vertical, 16);
+                dialog_box.append(&dialog_header);
+
+                let dialog_content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+                dialog_content.set_margin_top(8);
+                dialog_content.set_margin_bottom(16);
+                dialog_content.set_margin_start(16);
+                dialog_content.set_margin_end(16);
+
+                let edit_entry = gtk::Entry::builder()
+                    .text(&current_title)
+                    .hexpand(true)
+                    .build();
+
+                let save_btn = gtk::Button::builder()
+                    .label("保存")
+                    .css_classes(["suggested-action"])
+                    .build();
+
+                let cancel_btn = gtk::Button::builder()
+                    .label("取消")
+                    .build();
+
+                let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                btn_box.set_halign(gtk::Align::End);
+                btn_box.append(&cancel_btn);
+                btn_box.append(&save_btn);
+
+                dialog_content.append(&edit_entry);
+                dialog_content.append(&btn_box);
+                dialog_box.append(&dialog_content);
+
+                dialog.set_child(Some(&dialog_box));
+
+                // Save action
+                let save_action = {
+                    let edit_entry = edit_entry.clone();
+                    let dialog = dialog.clone();
+                    let row_edit = row_edit.clone();
+                    let todos_edit = todos_edit.clone();
+
+                    move || {
+                        let new_text = edit_entry.text().trim().to_string();
+                        if !new_text.is_empty() {
+                            row_edit.set_title(&new_text);
+                            let mut list = todos_edit.borrow_mut();
+                            if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
+                                t.title = new_text;
+                            }
+                            save_todos(&list);
+                        }
+                        dialog.close();
+                    }
+                };
+
+                let save_action_entry = save_action.clone();
+                edit_entry.connect_activate(move |_| {
+                    save_action_entry();
+                });
+
+                let save_action_btn = save_action;
+                save_btn.connect_clicked(move |_| {
+                    save_action_btn();
+                });
+
+                let dialog_cancel = dialog.clone();
+                cancel_btn.connect_clicked(move |_| {
+                    dialog_cancel.close();
+                });
+
+                dialog.present();
             });
 
             // Delete button handler
