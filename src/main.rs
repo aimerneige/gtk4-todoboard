@@ -75,12 +75,16 @@ fn load_custom_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
         "
-        .completed-row {
+        .completed-text {
             text-decoration: line-through;
             opacity: 0.55;
         }
         .input-container {
             padding: 6px;
+        }
+        .inline-entry {
+            min-height: 32px;
+            padding: 2px 8px;
         }
         ",
     );
@@ -122,7 +126,7 @@ fn build_ui(app: &adw::Application) {
     content_box.set_margin_start(16);
     content_box.set_margin_end(16);
 
-    // Full Width Input Box Card (GNOME HIG compliant)
+    // Full Width Input Box Card
     let entry = gtk::Entry::builder()
         .placeholder_text("添加新的待办事项，按 Enter 或点击右侧 + 确认...")
         .hexpand(true)
@@ -207,34 +211,52 @@ fn build_ui(app: &adw::Application) {
         let list_box = list_box.clone();
         let todos = todos.clone();
         let update_view_state = update_view_state.clone();
-        let window_clone = window.clone();
 
         move |item: TodoItem| {
-            let row = adw::ActionRow::builder()
-                .title(&item.title)
-                .build();
-
-            if item.completed {
-                row.add_css_class("completed-row");
-            }
+            let row = adw::ActionRow::new();
 
             let check_btn = gtk::CheckButton::builder()
                 .active(item.completed)
                 .valign(gtk::Align::Center)
                 .build();
 
+            // Stack to toggle between static Label and inline Entry
+            let item_stack = gtk::Stack::new();
+            item_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+            item_stack.set_hexpand(true);
+            item_stack.set_valign(gtk::Align::Center);
+
+            let label = gtk::Label::builder()
+                .label(&item.title)
+                .xalign(0.0)
+                .hexpand(true)
+                .build();
+
+            if item.completed {
+                label.add_css_class("completed-text");
+            }
+
+            let edit_entry = gtk::Entry::builder()
+                .text(&item.title)
+                .hexpand(true)
+                .css_classes(["inline-entry"])
+                .build();
+
+            item_stack.add_named(&label, Some("label"));
+            item_stack.add_named(&edit_entry, Some("entry"));
+
             let edit_btn = gtk::Button::builder()
                 .icon_name("document-edit-symbolic")
                 .css_classes(["flat"])
                 .valign(gtk::Align::Center)
-                .tooltip_text("修改此条目")
+                .tooltip_text("编辑条目")
                 .build();
 
             let del_btn = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
                 .css_classes(["flat", "destructive-action"])
                 .valign(gtk::Align::Center)
-                .tooltip_text("删除此条目")
+                .tooltip_text("删除条目")
                 .build();
 
             let actions_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -242,21 +264,22 @@ fn build_ui(app: &adw::Application) {
             actions_box.append(&del_btn);
 
             row.add_prefix(&check_btn);
+            row.add_prefix(&item_stack);
             row.add_suffix(&actions_box);
 
             let item_id = item.id;
 
             // Checkbutton toggled handler
-            let row_check = row.clone();
+            let label_check = label.clone();
             let todos_toggle = todos.clone();
             let update_state_toggle = update_view_state.clone();
 
             check_btn.connect_toggled(move |btn: &gtk::CheckButton| {
                 let is_active = btn.is_active();
                 if is_active {
-                    row_check.add_css_class("completed-row");
+                    label_check.add_css_class("completed-text");
                 } else {
-                    row_check.remove_css_class("completed-row");
+                    label_check.remove_css_class("completed-text");
                 }
 
                 let mut list = todos_toggle.borrow_mut();
@@ -267,96 +290,63 @@ fn build_ui(app: &adw::Application) {
                 update_state_toggle();
             });
 
-            // Edit button handler
-            let row_edit = row.clone();
-            let todos_edit = todos.clone();
-            let parent_win = window_clone.clone();
+            // Save inline edit action helper
+            let save_inline_edit = {
+                let item_stack = item_stack.clone();
+                let label = label.clone();
+                let edit_entry = edit_entry.clone();
+                let edit_btn = edit_btn.clone();
+                let todos = todos.clone();
 
-            edit_btn.connect_clicked(move |_| {
-                let current_title = row_edit.title().to_string();
-
-                let dialog = gtk::Window::builder()
-                    .title("修改待办事项")
-                    .transient_for(&parent_win)
-                    .modal(true)
-                    .default_width(400)
-                    .resizable(false)
-                    .build();
-
-                let dialog_header = adw::HeaderBar::new();
-                dialog_header.set_show_end_title_buttons(true);
-
-                let dialog_box = gtk::Box::new(gtk::Orientation::Vertical, 16);
-                dialog_box.append(&dialog_header);
-
-                let dialog_content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-                dialog_content.set_margin_top(8);
-                dialog_content.set_margin_bottom(16);
-                dialog_content.set_margin_start(16);
-                dialog_content.set_margin_end(16);
-
-                let edit_entry = gtk::Entry::builder()
-                    .text(&current_title)
-                    .hexpand(true)
-                    .build();
-
-                let save_btn = gtk::Button::builder()
-                    .label("保存")
-                    .css_classes(["suggested-action"])
-                    .build();
-
-                let cancel_btn = gtk::Button::builder()
-                    .label("取消")
-                    .build();
-
-                let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                btn_box.set_halign(gtk::Align::End);
-                btn_box.append(&cancel_btn);
-                btn_box.append(&save_btn);
-
-                dialog_content.append(&edit_entry);
-                dialog_content.append(&btn_box);
-                dialog_box.append(&dialog_content);
-
-                dialog.set_child(Some(&dialog_box));
-
-                // Save action
-                let save_action = {
-                    let edit_entry = edit_entry.clone();
-                    let dialog = dialog.clone();
-                    let row_edit = row_edit.clone();
-                    let todos_edit = todos_edit.clone();
-
-                    move || {
-                        let new_text = edit_entry.text().trim().to_string();
-                        if !new_text.is_empty() {
-                            row_edit.set_title(&new_text);
-                            let mut list = todos_edit.borrow_mut();
-                            if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
-                                t.title = new_text;
-                            }
-                            save_todos(&list);
+                move || {
+                    let new_text = edit_entry.text().trim().to_string();
+                    if !new_text.is_empty() {
+                        label.set_text(&new_text);
+                        let mut list = todos.borrow_mut();
+                        if let Some(t) = list.iter_mut().find(|i| i.id == item_id) {
+                            t.title = new_text;
                         }
-                        dialog.close();
+                        save_todos(&list);
+                    } else {
+                        // Revert if empty
+                        edit_entry.set_text(&label.text());
                     }
-                };
+                    item_stack.set_visible_child_name("label");
+                    edit_btn.set_icon_name("document-edit-symbolic");
+                    edit_btn.set_tooltip_text(Some("编辑条目"));
+                }
+            };
 
-                let save_action_entry = save_action.clone();
-                edit_entry.connect_activate(move |_| {
-                    save_action_entry();
-                });
+            // Toggle inline editing state
+            let toggle_edit_state = {
+                let item_stack = item_stack.clone();
+                let label = label.clone();
+                let edit_entry = edit_entry.clone();
+                let edit_btn = edit_btn.clone();
+                let save_inline_edit = save_inline_edit.clone();
 
-                let save_action_btn = save_action;
-                save_btn.connect_clicked(move |_| {
-                    save_action_btn();
-                });
+                move || {
+                    let is_editing = item_stack.visible_child_name().as_deref() == Some("entry");
+                    if is_editing {
+                        save_inline_edit();
+                    } else {
+                        edit_entry.set_text(&label.text());
+                        item_stack.set_visible_child_name("entry");
+                        edit_entry.grab_focus();
+                        edit_btn.set_icon_name("emblem-ok-symbolic");
+                        edit_btn.set_tooltip_text(Some("保存修改"));
+                    }
+                }
+            };
 
-                let dialog_cancel = dialog.clone();
-                cancel_btn.connect_clicked(move |_| {
-                    dialog_cancel.close();
-                });
+            let toggle_btn = toggle_edit_state;
+            edit_btn.connect_clicked(move |_| {
+                toggle_btn();
+            });
 
-                dialog.present();
+            let save_entry = save_inline_edit;
+            edit_entry.connect_activate(move |_| {
+                save_entry();
             });
 
             // Delete button handler
